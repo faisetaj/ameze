@@ -335,6 +335,13 @@ function checkBots() {
   }
   if (!forms) return check('bots', 'Bot protection', 'na', 'No forms');
   const open = forms - captcha - honeypot;
+  // A hidden trap field can have any name; the reliable sign is the server code that checks it.
+  const serverSide = filesMatching(/(^|\/)(netlify\/functions|supabase\/functions|server|api)\/.+\.(m?js|ts)$/)
+    .filter((f) => /honeypot|turnstile|recaptcha|hcaptcha/i.test(readText(f) || ''));
+  if (open > 0 && serverSide.length) {
+    return check('bots', 'Bot protection', 'ok',
+      `Bot check found in server code; ${open} form page(s) not individually confirmed`, serverSide.slice(0, 4));
+  }
   if (open > 0) return check('bots', 'Bot protection', 'warn', `${open} of ${forms} form page(s) have no CAPTCHA or honeypot`);
   return check('bots', 'Bot protection', 'ok', captcha ? `CAPTCHA on ${captcha}, honeypot on ${honeypot} form page(s)` : `Honeypot on all ${forms} form page(s)`);
 }

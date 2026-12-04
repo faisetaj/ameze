@@ -1,5 +1,5 @@
-# Publishes patch-level dependency updates on their own once the build is proven good.
-# Minor and major updates are left open for a human click. Installed by the site-security skill.
+# Publishes safe dependency updates on their own once the build is proven good: any patch-level
+# update, and security fixes that need a minor bump. Everything else is left open for a human click. Installed by the site-security skill.
 name: Auto-publish safe patches
 
 on:
@@ -30,16 +30,22 @@ jobs:
       - id: meta
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
 
+      # Routine updates arrive in a named group (patches, minors, actions); a security fix arrives
+      # on its own. Patch-level always qualifies. A minor bump qualifies only when it is a
+      # security fix and the package is past 1.0 (a 0.x minor can be a breaking change).
       - id: decide
         env:
           UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
+          GROUP: ${{ steps.meta.outputs.dependency-group }}
+          PREVIOUS: ${{ steps.meta.outputs.previous-version }}
         run: |
-          if [ "$UPDATE_TYPE" = "version-update:semver-patch" ]; then
-            echo "go=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "go=false" >> "$GITHUB_OUTPUT"
-            echo "Not a patch-level update ($UPDATE_TYPE). Leaving it for a human."
+          go=false
+          if [ "$UPDATE_TYPE" = "version-update:semver-patch" ]; then go=true; fi
+          if [ "$UPDATE_TYPE" = "version-update:semver-minor" ] && [ -z "$GROUP" ]; then
+            case "$PREVIOUS" in 0.*|"") ;; *) go=true ;; esac
           fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+          if [ "$go" = "false" ]; then echo "Not eligible to publish itself ($UPDATE_TYPE). Leaving it for a human."; fi
 
       - if: steps.decide.outputs.go == 'true' && env.GATE == 'build'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
