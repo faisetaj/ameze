@@ -138,13 +138,23 @@ function jwtRole(s) {
   } catch { return null; }
 }
 
+// Keys that are designed to ship in a browser or app, so finding them is not a leak:
+// Supabase publishable, Stripe publishable, PostHog project, AWS AppSync API keys.
+const PUBLIC_KEY_RE = /^(sb_publishable_|pk_live_|pk_test_|phc_|da2-)/;
+// Identifiers the generic rule mistakes for keys: UUIDs and Stripe object ids.
+const NOT_A_KEY_RE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(acct|cus|prod|price|sub|pi|pm|ch|in|evt)_[A-Za-z0-9]+)$/i;
+// Rules that match by shape alone and need a human look rather than an alarm.
+const REVIEW_RULES = /^(generic-api-key|gcp-api-key|curl-auth-header|curl-auth-user)$/;
+
 function checkSecrets() {
   const items = [];
   const tracked = run('git', ['ls-files']).out.split('\n').filter(Boolean);
   const envFiles = tracked.filter((f) => /(^|\/)\.env(\.[\w-]+)?$/.test(f) && !/example|sample|template/i.test(f));
   for (const f of envFiles) items.push(`${f} is committed to the repo`);
+  const ignorePaths = (cfg.ignoreSecretPaths || []).map((p) => String(p));
+  const ignored = (file) => ignorePaths.some((p) => file === p || file.startsWith(p.replace(/\/?$/, '/')));
 
-  let found = 0;
+  let leaks = 0, review = 0;
   let engine = 'basic';
   const has = run('gitleaks', ['version']);
   if (has.code === 0) {
@@ -156,33 +166,42 @@ function checkSecrets() {
     try { findings = JSON.parse(fs.readFileSync(report, 'utf8')) || []; } catch { engine = 'basic'; }
     try { fs.unlinkSync(report); } catch {}
     const seen = new Set();
+    const sure = [], maybe = [];
     for (const f of findings) {
       const secret = f.Secret || '';
+      const file = f.File || '';
+      const rule = f.RuleID || '';
+      if (PUBLIC_KEY_RE.test(secret) || NOT_A_KEY_RE.test(secret)) continue;
       // Supabase anon keys are meant to be public; only the service key is a leak.
-      if (/jwt/i.test(f.RuleID || '') && ['anon', 'authenticated'].includes(jwtRole(secret))) continue;
-      // Keys that are designed to ship in the browser: Supabase publishable, Stripe publishable.
-      if (/^(sb_publishable_|pk_live_|pk_test_)/.test(secret)) continue;
-      if (/(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/.test(f.File || '')) continue;
-      if (/\.(example|sample|template)$|(^|\/)(test|tests|__tests__|fixtures)\//i.test(f.File || '')) continue;
-      const key = `${f.RuleID}|${f.File}|${secret}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      found++;
-      const current = (readText(f.File) || '').includes(secret) && secret.length > 0;
-      items.push(`${f.RuleID} in ${f.File}${current ? ' (still in the code)' : ' (in history, commit ' + String(f.Commit || '').slice(0, 7) + ')'}`);
+      if (/jwt/i.test(rule) && ['anon', 'authenticated'].includes(jwtRole(secret))) continue;
+      if (/(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/.test(file)) continue;
+      if (/\.(example|sample|template)$|(^|\/)(test|tests|__tests__|fixtures)\//i.test(file)) continue;
+      if (ignored(file)) continue;
+      // One line per distinct key, however many commits or files it appears in.
+      if (seen.has(secret)) continue;
+      seen.add(secret);
+      const current = secret.length > 0 && (readText(file) || '').includes(secret);
+      const line = `${rule} in ${file}${current ? ' (still in the code)' : ' (in history, commit ' + String(f.Commit || '').slice(0, 7) + ')'}`;
+      if (REVIEW_RULES.test(rule)) maybe.push(line); else sure.push(line);
     }
+    leaks = sure.length; review = maybe.length;
+    items.push(...sure, ...maybe);
   }
   if (engine === 'basic') {
     for (const f of tracked) {
-      if (/\.(png|jpe?g|gif|webp|avif|ico|pdf|woff2?|ttf|mp4|mov|zip|lock)$/i.test(f)) continue;
+      if (/\.(png|jpe?g|gif|webp|avif|ico|pdf|woff2?|ttf|mp4|mov|zip|lock)$/i.test(f) || ignored(f)) continue;
       const t = readText(f);
-      if (t && t.length < 2_000_000 && BASIC_SECRET_RE.test(t)) { found++; items.push(`key pattern in ${f}`); }
+      if (t && t.length < 2_000_000 && BASIC_SECRET_RE.test(t)) { leaks++; items.push(`key pattern in ${f}`); }
     }
   }
-  const total = found + envFiles.length;
-  return check('secrets', 'Leaked keys', total ? 'bad' : 'ok',
-    total ? `${total} possible leaked key(s)` : `None found${engine === 'basic' ? ' (basic scan, current files only)' : ' (full history)'}`,
-    items);
+  const scope = engine === 'basic' ? ' (basic scan, current files only)' : ' (full history)';
+  const total = leaks + envFiles.length;
+  if (total) {
+    return check('secrets', 'Leaked keys', 'bad',
+      `${total} leaked key(s)${review ? `, ${review} more to review` : ''}`, items);
+  }
+  if (review) return check('secrets', 'Leaked keys', 'warn', `${review} key-like value(s) to review`, items);
+  return check('secrets', 'Leaked keys', 'ok', `None found${scope}`, items);
 }
 
 // ── 3 + 4. Live site: HTTPS and security headers ──────────────────────────────
@@ -296,6 +315,9 @@ function checkRateLimit() {
   if (/rate_limit/.test(readText('netlify.toml') || '')) evidence.push('netlify.toml');
   for (const f of endpoints) if (/rateLimit\s*:/.test(readText(f) || '')) evidence.push(f);
   if (/express-rate-limit|@upstash\/ratelimit|rate-limiter-flexible/.test(pkgs)) evidence.push('rate-limit package');
+  for (const f of FILES) {
+    if (/rate-?limit/i.test(path.basename(f)) && /\.(m?js|ts)$/.test(f)) evidence.push(f);
+  }
   if (evidence.length) return check('ratelimit', 'Rate limiting', 'ok', 'In place', evidence.slice(0, 5));
   return check('ratelimit', 'Rate limiting', 'warn', `${endpoints.length || 'Server'} endpoint(s) with no rate limit`);
 }
