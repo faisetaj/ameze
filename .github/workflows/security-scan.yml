@@ -1,0 +1,45 @@
+# Weekly security scan. Installed by the site-security skill; edit the skill's copy, not this one.
+# Results go to the ops panel. The log stays quiet on purpose (logs on public repos are public).
+name: Security scan
+
+on:
+  schedule:
+    - cron: "53 12 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: security-scan
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the key scanner
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          V=8.30.1
+          curl -fsSL -o "$RUNNER_TEMP/gl.tgz" "https://github.com/gitleaks/gitleaks/releases/download/v${V}/gitleaks_${V}_linux_x64.tar.gz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gl.tgz" | sha256sum -c - >/dev/null
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/gl.tgz" -C "$RUNNER_TEMP/bin" gitleaks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Scan and report
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SECURITY_HUB_URL: ${{ secrets.SECURITY_HUB_URL }}
+          SECURITY_INGEST_KEY: ${{ secrets.SECURITY_INGEST_KEY }}
+          HAS_AI_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+        run: node .github/security/scan.mjs

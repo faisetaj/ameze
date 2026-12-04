@@ -1,0 +1,11 @@
+# Installed by the site-security skill. Security fixes are opened as soon as an advisory is
+# published; routine updates come once a month, grouped so they arrive as one or two requests.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    groups:
+      actions:
+        patterns: ["*"]

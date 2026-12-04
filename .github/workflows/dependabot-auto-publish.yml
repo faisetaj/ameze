@@ -1,0 +1,88 @@
+# Publishes patch-level dependency updates on their own once the build is proven good.
+# Minor and major updates are left open for a human click. Installed by the site-security skill.
+name: Auto-publish safe patches
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  statuses: read
+
+concurrency:
+  group: auto-publish-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  patch:
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GATE: "netlify"   # netlify = wait for the deploy preview; build = install and build here
+      GH_TOKEN: ${{ github.token }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - id: meta
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+
+      - id: decide
+        env:
+          UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
+        run: |
+          if [ "$UPDATE_TYPE" = "version-update:semver-patch" ]; then
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            echo "Not a patch-level update ($UPDATE_TYPE). Leaving it for a human."
+          fi
+
+      - if: steps.decide.outputs.go == 'true' && env.GATE == 'build'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Build check
+        id: build
+        if: steps.decide.outputs.go == 'true' && env.GATE == 'build'
+        run: |
+          ok=true
+          while IFS= read -r lock; do
+            dir=$(dirname "$lock")
+            echo "Building $dir"
+            if ! (cd "$dir" && npm ci --no-audit --no-fund && npm run build --if-present); then ok=false; break; fi
+          done < <(find . -maxdepth 3 -name package-lock.json -not -path "*/node_modules/*")
+          echo "ok=$ok" >> "$GITHUB_OUTPUT"
+          if [ "$ok" = "false" ]; then echo "The build failed. Leaving this update for a human."; fi
+
+      - name: Wait for the deploy preview
+        id: preview
+        if: steps.decide.outputs.go == 'true' && env.GATE == 'netlify'
+        run: |
+          repo="${GITHUB_REPOSITORY}"
+          seen=false
+          for i in $(seq 1 48); do
+            statuses=$(gh api "repos/$repo/commits/$HEAD_SHA/status" --jq '[.statuses[] | select(.context | test("netlify"; "i")) | .state] | join(",")' 2>/dev/null || true)
+            checks=$(gh api "repos/$repo/commits/$HEAD_SHA/check-runs" --jq '[.check_runs[] | select((.app.slug // "") | test("netlify"; "i")) | (.conclusion // .status)] | join(",")' 2>/dev/null || true)
+            all="$statuses,$checks"
+            if [ "$all" != "," ]; then seen=true; fi
+            if echo "$all" | grep -qiE "failure|error|cancelled|timed_out"; then
+              echo "The deploy preview failed. Leaving this update for a human."; echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            if echo "$all" | grep -qi "success" && ! echo "$all" | grep -qiE "pending|queued|in_progress"; then
+              echo "Deploy preview is good."; echo "ok=true" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            # No preview has even started after 3 minutes: this site does not build previews.
+            if [ "$seen" = "false" ] && [ "$i" -ge 12 ]; then break; fi
+            sleep 15
+          done
+          echo "No deploy preview result. Leaving this update for a human."; echo "ok=false" >> "$GITHUB_OUTPUT"
+
+      - name: Publish
+        if: steps.decide.outputs.go == 'true' && (steps.build.outputs.ok == 'true' || steps.preview.outputs.ok == 'true')
+        run: gh pr merge "$PR_URL" --squash --delete-branch
