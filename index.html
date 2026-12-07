@@ -343,6 +343,17 @@
     color:var(--muted);font-size:.92rem;max-width:44rem;margin-top:.3rem;text-wrap:pretty}
   .menu-foot{display:flex;flex-wrap:wrap;gap:.5rem 2rem;padding-block:1.5rem;color:var(--muted)}
   .menu-foot b{color:var(--rose-deep);font-weight:500}
+  /* Booking policy notice above the menu: first-visit exam + deposit. */
+  .book-note{display:grid;gap:1rem 2.5rem;align-items:center;padding:1.3rem 1.4rem;margin-bottom:2rem;
+    background:var(--paper-2);border:1px solid var(--line);box-shadow:inset 3px 0 0 var(--rose);
+    scroll-margin-top:5rem}
+  .book-note>*{min-width:0}
+  .book-note-k{color:var(--rose-deep);margin-bottom:.5rem}
+  .book-note h3{font-size:clamp(1.25rem,2.3vw,1.55rem);letter-spacing:0}
+  .book-note h3 .mono-num{font-size:.9em;font-weight:500}
+  .book-note-p{color:var(--muted);font-size:.95rem;max-width:46rem;margin-top:.5rem;text-wrap:pretty}
+  .book-note .btn{justify-self:start}
+  @media(min-width:900px){.book-note{grid-template-columns:1fr auto}.book-note .btn{justify-self:end}}
 
   /* tab-synced imagery column */
   .menu-grid{display:grid;grid-template-columns:1fr;gap:2rem;align-items:start}
@@ -585,6 +596,12 @@
   .bm-head a{margin-left:auto;font-size:.8rem;color:#8F4552;white-space:nowrap;flex:none}
   .bm-close{appearance:none;border:0;background:none;cursor:pointer;font-size:1.5rem;line-height:1;color:#171314;padding:.25rem .5rem;flex:none}
   .bm-close:hover{color:#8F4552}
+  /* One line of booking policy above the widget. Hidden on short viewports for
+     the same reason the header stays one row: the widget needs the height. */
+  .bm-note{flex:none;margin:0;padding:.5rem 1.1rem;font-size:.84rem;line-height:1.4;
+    background:#FBF3F3;color:#171314;border-bottom:1px solid rgba(23,19,20,.12)}
+  .bm-note b{color:#8F4552;font-weight:600}
+  @media(max-height:600px){.bm-note{display:none}}
   .bm iframe{flex:1;min-height:0;border:0;width:100%;background:#fff}
 
   /* Narrow/short viewports: full-bleed, and drop the reassurance label so the
@@ -877,6 +894,15 @@
       <div class="sec-title-wrap rv"><h2 class="sec-title">The treatment menu</h2></div>
       <p class="sec-note rv">Prices match our booking system. Injectables are dosed per treatment plan — your exam decides the exact quote.</p>
     </div>
+
+    <aside class="book-note rv" id="before-you-book" aria-labelledby="book-note-h">
+      <div>
+        <p class="mono book-note-k">Before you book</p>
+        <h3 id="book-note-h">First visit? Book your Good Faith Exam — <span class="mono-num">$39</span>.</h3>
+        <p class="book-note-p">First-time clients are required to book a Good Faith Exam (GFE). We do this exam once a year with every client, and it applies to Groupon bookings too. All other appointments require a deposit.</p>
+      </div>
+      <a class="btn btn-ink" id="examJump" href="#menu">Find the exam on the menu</a>
+    </aside>
 
     <div class="menu-grid">
     <div class="menu rv">
@@ -1265,6 +1291,7 @@
       <a href="https://www.vagaro.com/amezeskinelements/book-now" target="_blank" rel="noopener" aria-label="Open booking in a new tab"><span class="bm-lbl">Open in new tab </span>↗</a>
       <button class="bm-close" aria-label="Close booking window" onclick="closeBook()">×</button>
     </div>
+    <p class="bm-note"><b>First visit?</b> You’ll need to book a Good Faith Exam ($39). All other appointments require a deposit.</p>
     <iframe id="bookFrame" title="Ameze Skin Elements booking" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
   </div>
 </div>
@@ -1490,6 +1517,18 @@
   window.addEventListener('resize', function(){ var on=document.querySelector('.tab.on'); if(on) moveInd(on); tabOverflow(); });
   var first = document.querySelector('.tab.on');
   if (first) { moveInd(first); }
+
+  /* "Before you book" notice → open the exam category. Categories come from
+     Vagaro and reorder with the sync, so find the tab by its label, not its
+     index. If she ever renames it away, the link still lands on the menu. */
+  var examJump = document.getElementById('examJump');
+  if (examJump) examJump.addEventListener('click', function(e){
+    var t = tabs.filter(function(x){ return /exam|gfe/i.test(x.textContent); })[0];
+    if (!t) return;
+    e.preventDefault();
+    t.click();
+    if (menuCol) menuCol.scrollIntoView({behavior: reduce ? 'auto' : 'smooth', block:'nearest'});
+  });
 
   /* ── count-up stats ── */
   function countUp(el){
