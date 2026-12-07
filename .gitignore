@@ -2,3 +2,7 @@
 # CI installs it fresh with --no-save.
 node_modules/
 package-lock.json
+
+# macOS folder metadata and the design-check cache: local only.
+.DS_Store
+.impeccable/hook.cache.json

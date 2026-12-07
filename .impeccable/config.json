@@ -1,0 +1,23 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-07T23:44:19.391Z",
+        "reason": "client decision, not confirmed in this session: project CLAUDE.md records body Inter / headings Jost as Brenda's chosen type system"
+      },
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "about.html"
+        ],
+        "createdAt": "2026-12-07T23:44:19.404Z",
+        "reason": "client decision, not confirmed in this session: project CLAUDE.md records the Porcelain theme as Brenda's choice (2026-08-05)"
+      }
+    ]
+  }
+}
