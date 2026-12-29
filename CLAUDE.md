@@ -99,6 +99,18 @@ those characters as cp1252, and write the bytes back.
 - Keep the design tokens: mono for prices/labels (`--mono`), `--display` for headings.
 - Preserve the reveal/animation classes (`rv`, `prow`, etc.) when editing rows.
 
+## Code rules
+
+- Change only what the request needs. Do not tidy, rename or restructure nearby code.
+- Comments explain why, never what. Do not leave notes about the edit you made.
+- Keep logic inline until a second place needs it. No single-use helpers, wrappers or new files.
+- Handle errors only where data enters or leaves the site (forms, network calls, functions).
+  Never swallow an error.
+- Use long, clear names and match the style of the file you are in.
+- Leave no dead code, commented-out markup, debug logs or placeholder content.
+- Not clutter, never remove: the `cms:` and `specials:` comment markers (the Vagaro sync and
+  `/admin` write between them) and the unused Blush and Noir token blocks (kept on purpose).
+
 ## Verify before opening the PR
 
 - The edited HTML is valid (no unclosed tags — check your diff).
